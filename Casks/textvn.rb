@@ -6,8 +6,8 @@
 # mỗi 6 giờ / chạy tay; hash lấy từ bản đã verify chữ ký GPG, không tự tính).
 # File bản mẫu trong repo chính: packaging/homebrew/textvn.rb (B7b).
 cask "textvn" do
-  version "0.2.96"
-  sha256 "30d41e04292a0c5260d470f99e87568ead981e5640f1d718306301ef73f07780"
+  version "0.2.97"
+  sha256 "5d3fd2b9e7d259c4e9753b9100125636889e5eefdad6b9c5dad9d9d431f38b51"
 
   url "https://github.com/hunglinhpt/TextVN/releases/download/v#{version}/TextVN-macos-universal-v#{version}.zip"
   name "TextVN"
