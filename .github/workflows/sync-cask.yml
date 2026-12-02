@@ -36,12 +36,19 @@ jobs:
         run: |
           if [ -n "${{ github.event.inputs.tag }}" ]; then
             echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+            echo "explicit=true" >> "$GITHUB_OUTPUT"
           else
             # Release của TextVN luôn là pre-release ("release candidate") nên
-            # /releases/latest trả 404 — lấy phần tử đầu của /releases?per_page=1.
-            TAG=$(curl -sf -H "Authorization: Bearer $GH_TOKEN"               "https://api.github.com/repos/hunglinhpt/TextVN/releases?per_page=1" | jq -r '.[0].tag_name')
-            [ "$TAG" != "null" ] && [ -n "$TAG" ] || { echo "không lấy được release mới nhất"; exit 1; }
+            # /releases/latest trả 404. E143 (TextVN): danh sách REST /releases có thể
+            # trễ/không theo thứ tự (2026-12-02 v0.2.104 đã publish mà ?per_page=1 vẫn
+            # trả v0.2.103) ⇒ lấy version CAO NHẤT (sort -V) trong 30 release không nháp.
+            TAG=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/hunglinhpt/TextVN/releases?per_page=30" \
+              | jq -r '.[] | select(.draft == false) | .tag_name' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            [ -n "$TAG" ] || { echo "không lấy được release mới nhất"; exit 1; }
             echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "explicit=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Tải + verify SHA256SUMS.txt (clearsign GPG)
@@ -58,15 +65,21 @@ jobs:
         id: cask
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          EXPLICIT: ${{ steps.tag.outputs.explicit }}
         run: |
           VERSION="${TAG#v}"
           HASH=$(gpg --decrypt SHA256SUMS.txt | grep "TextVN-macos-universal-v${VERSION}.zip" | cut -d' ' -f1)
           [ -n "$HASH" ] || { echo "SHA256SUMS không có mac zip của $VERSION"; exit 1; }
           CUR_VER=$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/textvn.rb)
           CUR_SHA=$(sed -n 's/^  sha256 "\(.*\)"$/\1/p' Casks/textvn.rb)
+          LOWER=$(printf '%s\n%s\n' "$VERSION" "$CUR_VER" | sort -V | head -n 1)
           if [ "$CUR_VER" = "$VERSION" ] && [ "$CUR_SHA" = "$HASH" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "cask đã khớp ($VERSION) — không commit"
+          elif [ "$VERSION" != "$CUR_VER" ] && [ "$LOWER" = "$VERSION" ] && [ "$EXPLICIT" != "true" ]; then
+            # E143: KHÔNG BAO GIỜ tự hạ version (danh sách release trễ ⇒ cron từng có thể ghi đè bản mới bằng bản cũ).
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "release tìm được ($VERSION) THẤP hơn cask ($CUR_VER) — không hạ version (E143); muốn hạ thì chạy tay với input tag"
           else
             sed -i "s/^  version \".*\"$/  version \"$VERSION\"/" Casks/textvn.rb
             sed -i "s/^  sha256 \".*\"$/  sha256 \"$HASH\"/" Casks/textvn.rb
